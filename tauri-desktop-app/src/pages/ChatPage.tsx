@@ -1,14 +1,30 @@
 /**
- * ChatPage
- *   Phase 4.1: 登录拦截 + pendingMessage 暂存
- *   Phase 4.2: 流式渲染 + MCP 工具状态卡片
+ * ChatPage - 主界面
+ *   布局: 侧边栏 | 顶部 | 消息流 | 浮动输入框
+ *   风格: Tailwind 实现, 视觉与 inline-style 版本一致
  */
 import { useEffect, useRef, useState } from 'react';
+import clsx from 'clsx';
 import { useAuthStore } from '../stores/auth';
 import { LoginModal } from '../components/LoginModal';
 import { MessageList } from '../components/MessageList';
+import { EmptyState } from '../components/EmptyState';
+import { Icon, type IconName } from '../components/Icon';
 import { streamChat } from '../lib/sse';
 import type { Message } from '../types/chat';
+
+interface Sample {
+  icon: IconName;
+  title: string;
+  desc: string;
+}
+
+const SAMPLE_PROMPTS: Sample[] = [
+  { icon: 'user', title: '查个人资料', desc: '查一下我的资料, 看看我的领导是谁' },
+  { icon: 'calendar', title: '年假制度', desc: '我们公司年假怎么算, 最多能休几天?' },
+  { icon: 'wallet', title: '报销流程', desc: '出差回来怎么报销, 流程是什么?' },
+  { icon: 'home', title: '远程办公', desc: '我下周想居家办公, 怎么申请?' },
+];
 
 export function ChatPage(): JSX.Element {
   const isLoggedIn = useAuthStore((s) => s.isLoggedIn);
@@ -23,30 +39,32 @@ export function ChatPage(): JSX.Element {
   const [messages, setMessages] = useState<Message[]>([]);
   const [sending, setSending] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   const gatewayUrl = import.meta.env.VITE_GATEWAY_URL ?? 'http://localhost:3000';
 
-  // 自动滚到底
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
-  /**
-   * 真实发送: 调 /chat/stream, 边收边渲染。
-   * text: 用户消息
-   * auto: true 时不弹"已发送"提示 (用于 pendingMessage 重发场景)
-   */
+  // 输入框 auto-resize
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = Math.min(el.scrollHeight, 200) + 'px';
+  }, [input]);
+
   const sendToStream = async (text: string): Promise<void> => {
     if (!text.trim() || !token) return;
     setSending(true);
     setHint(null);
 
-    // 1) 把用户消息 push 进去
     const userMsg: Message = { id: crypto.randomUUID(), role: 'user', content: text };
-    // 2) 占位 assistant, 用于流式追加
     const assistantId = crypto.randomUUID();
     const assistantMsg: Message = {
       id: assistantId,
@@ -57,9 +75,8 @@ export function ChatPage(): JSX.Element {
     };
     setMessages((prev) => [...prev, userMsg, assistantMsg]);
 
-    // 构造发给后端的消息: 包含历史 + 当前用户消息
     const history = [...messages, userMsg].map((m) => ({
-      role: m.role,
+      role: m.role as 'user' | 'assistant',
       content: m.role === 'assistant' ? m.content : (m as { content: string }).content,
     }));
 
@@ -73,11 +90,7 @@ export function ChatPage(): JSX.Element {
       )) {
         if (ev.type === 'text') {
           setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantId
-                ? { ...m, content: m.content + ev.text }
-                : m,
-            ),
+            prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + ev.text } : m)),
           );
         } else if (ev.type === 'tool_call') {
           setMessages((prev) =>
@@ -97,13 +110,10 @@ export function ChatPage(): JSX.Element {
           setMessages((prev) =>
             prev.map((m) => {
               if (m.id !== assistantId || m.role !== 'assistant') return m;
-              // 找到最后一条同名的 toolCall
               const toolCalls = [...m.toolCalls];
               for (let i = toolCalls.length - 1; i >= 0; i--) {
                 if (toolCalls[i].name === ev.name && toolCalls[i].status === 'running') {
-                  const resultStr = typeof ev.result === 'string'
-                    ? ev.result
-                    : JSON.stringify(ev.result, null, 2);
+                  const resultStr = typeof ev.result === 'string' ? ev.result : JSON.stringify(ev.result, null, 2);
                   toolCalls[i] = { ...toolCalls[i], status: 'success', result: resultStr };
                   break;
                 }
@@ -117,14 +127,16 @@ export function ChatPage(): JSX.Element {
           );
         } else if (ev.type === 'error') {
           setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, streaming: false, content: m.content + `\n[错误: ${ev.message}]` } : m)),
+            prev.map((m) =>
+              m.id === assistantId ? { ...m, streaming: false, content: m.content + `\n\n[错误: ${ev.message}]` } : m,
+            ),
           );
         }
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, streaming: false, content: m.content + `\n[错误: ${message}]` } : m)),
+        prev.map((m) => (m.id === assistantId ? { ...m, streaming: false, content: m.content + `\n\n[错误: ${message}]` } : m)),
       );
     } finally {
       setSending(false);
@@ -132,118 +144,205 @@ export function ChatPage(): JSX.Element {
     }
   };
 
-  const onSend = (): void => {
-    const text = input.trim();
-    if (!text) return;
-
+  const handleSend = (text?: string): void => {
+    const t = (text ?? input).trim();
+    if (!t) return;
     if (!isLoggedIn) {
-      setPendingMessage(text);
+      setPendingMessage(t);
       setInput('');
       setHint('消息已暂存, 登录后将自动发送');
       setModalOpen(true);
       return;
     }
-
     setInput('');
-    void sendToStream(text);
+    void sendToStream(t);
   };
 
-  // 登录后自动重发 pendingMessage
   useEffect(() => {
     if (isLoggedIn && pendingMessage) {
-      const text = pendingMessage;
+      const t = pendingMessage;
       setPendingMessage(null);
-      setHint('正在发送暂存的消息...');
-      void sendToStream(text);
+      setHint(null);
+      void sendToStream(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isLoggedIn]);
 
-  const onStop = (): void => {
-    abortRef.current?.abort();
-  };
+  const handleStop = (): void => abortRef.current?.abort();
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <header style={{
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        padding: '10px 16px', background: '#fff',
-        borderBottom: '1px solid #d0d7de',
-      }}>
-        <span style={{ fontWeight: 600 }}>企业 AI 助手</span>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <span style={{ color: '#656d76', fontSize: 12 }}>
-            {isLoggedIn ? (username ?? '已登录') : '未登录'}
-          </span>
+    <div className="flex h-full bg-app">
+      {/* ============== 侧边栏 ============== */}
+      <aside
+        className={clsx(
+          'flex flex-col bg-sidebar border-r border-border overflow-hidden flex-shrink-0',
+          'transition-[width] duration-300 ease-out-soft',
+          sidebarOpen ? 'w-[280px]' : 'w-0',
+        )}
+      >
+        {/* Logo */}
+        <div className="flex items-center gap-2.5 px-5 pt-5 pb-4">
+          <div className="w-8 h-8 rounded-lg bg-gradient-brand flex items-center justify-center shadow-sm">
+            <Icon name="sparkles" size={18} color="white" />
+          </div>
+          <div>
+            <div className="text-[15px] font-semibold tracking-tight text-text-primary">
+              企业 AI 助手
+            </div>
+            <div className="text-xs text-text-muted">
+              {import.meta.env.PROD ? 'v0.1.0' : 'Dev'}
+            </div>
+          </div>
+        </div>
+
+        {/* 新对话按钮 */}
+        <div className="px-3 pb-3">
+          <button
+            onClick={() => setMessages([])}
+            className="w-full flex items-center gap-2.5 px-3.5 py-2.5 bg-elevated border border-border rounded-md text-sm font-medium text-text-primary shadow-xs transition-all duration-200 hover:bg-hover hover:shadow-sm"
+          >
+            <Icon name="plus" size={16} />
+            <span>新对话</span>
+          </button>
+        </div>
+
+        {/* 历史会话占位 */}
+        <div className="flex-1 px-3 overflow-auto scrollbar-thin">
+          <div className="text-[11px] font-medium tracking-wider uppercase text-text-muted px-2 pt-3 pb-1.5">
+            历史会话
+          </div>
+          <div className="text-sm text-text-muted px-3 py-2 italic">
+            暂无历史对话
+          </div>
+        </div>
+
+        {/* 底部用户区 */}
+        <div className="p-3 border-t border-border">
           {isLoggedIn ? (
-            <button onClick={logout} style={{ padding: '4px 12px', background: 'transparent', border: '1px solid #d0d7de', borderRadius: 4 }}>
-              登出
+            <button
+              onClick={logout}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md transition-colors duration-200 hover:bg-hover"
+            >
+              <div className="w-8 h-8 rounded-full bg-gradient-brand text-white flex items-center justify-center font-semibold text-sm">
+                {(username?.[0] ?? 'U').toUpperCase()}
+              </div>
+              <div className="flex-1 min-w-0 text-left">
+                <div className="text-sm font-medium truncate">{username ?? '用户'}</div>
+                <div className="text-xs text-text-muted">点击登出</div>
+              </div>
+              <Icon name="logout" size={14} color="var(--text-muted)" />
             </button>
           ) : (
-            <button onClick={() => setModalOpen(true)} style={{ padding: '4px 12px', background: '#0969da', color: '#fff', border: 'none', borderRadius: 4 }}>
+            <button
+              onClick={() => setModalOpen(true)}
+              className="btn-brand w-full py-2.5 px-3.5 rounded-md font-medium text-sm"
+            >
               登录
             </button>
           )}
         </div>
-      </header>
+      </aside>
 
-      <main ref={scrollRef} style={{ flex: 1, padding: 16, overflow: 'auto', background: '#f6f8fa' }}>
-        {!isLoggedIn && messages.length === 0 && (
-          <div style={{ textAlign: 'center', color: '#656d76', padding: 32 }}>
-            <p>请先登录后开始对话</p>
+      {/* ============== 主区域 ============== */}
+      <main className="flex-1 flex flex-col min-w-0 relative">
+        {/* 顶部栏 */}
+        <header className="glass-bar flex items-center justify-between px-6 py-3.5 sticky top-0 z-10">
+          <div className="flex items-center gap-3">
             <button
-              onClick={() => setModalOpen(true)}
-              style={{ marginTop: 12, padding: '8px 16px', background: '#0969da', color: '#fff', border: 'none', borderRadius: 6 }}
+              onClick={() => setSidebarOpen((v) => !v)}
+              className="w-8 h-8 rounded-md flex items-center justify-center text-text-secondary transition-colors duration-200 hover:bg-hover"
             >
-              立即登录
+              <Icon name="menu" size={18} />
             </button>
+            <div>
+              <div className="text-sm font-semibold">MiniMax-M3</div>
+              <div className="text-xs text-text-muted flex items-center gap-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-success" />
+                在线
+              </div>
+            </div>
           </div>
-        )}
-        {hint && (
-          <div style={{ padding: 8, background: '#fff8c5', color: '#7d4e00', borderRadius: 6, fontSize: 12, marginBottom: 8 }}>
-            {hint}
-          </div>
-        )}
-        <MessageList messages={messages} />
-      </main>
 
-      <footer style={{
-        display: 'flex', gap: 8, padding: 12,
-        background: '#fff', borderTop: '1px solid #d0d7de',
-      }}>
-        <input
-          type="text"
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={(e) => e.key === 'Enter' && !e.shiftKey && onSend()}
-          placeholder={isLoggedIn ? '输入消息, Enter 发送, Shift+Enter 换行' : '未登录, 消息将暂存到登录后发送'}
-          disabled={sending}
-          style={{
-            flex: 1, padding: 10, fontSize: 14,
-            border: '1px solid #d0d7de', borderRadius: 6,
-          }}
-        />
-        {sending ? (
-          <button onClick={onStop} style={{ padding: '0 20px', background: '#cf222e', color: '#fff', border: 'none', borderRadius: 6 }}>
-            停止
+          <button className="w-8 h-8 rounded-md flex items-center justify-center text-text-secondary transition-colors duration-200 hover:bg-hover">
+            <Icon name="settings" size={18} />
           </button>
-        ) : (
-          <button
-            onClick={onSend}
-            disabled={!input.trim()}
-            style={{ padding: '0 20px', background: '#0969da', color: '#fff', border: 'none', borderRadius: 6 }}
+        </header>
+
+        {/* 消息流 */}
+        <div ref={scrollRef} className="flex-1 overflow-auto flex flex-col scrollbar-thin">
+          {messages.length === 0 ? (
+            <EmptyState
+              username={username}
+              samples={SAMPLE_PROMPTS}
+              onSelect={(s) => handleSend(s)}
+            />
+          ) : (
+            <div className="max-w-[800px] w-full mx-auto px-6 pt-8 pb-6">
+              <MessageList messages={messages} />
+              {hint && (
+                <div className="mt-4 px-3.5 py-2.5 bg-warning-soft text-warning rounded-md text-sm border border-warning/20 animate-fade-in">
+                  {hint}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 输入区 */}
+        <div className="px-6 pt-3 pb-6 bg-gradient-to-t from-app to-app/0">
+          <div
+            className={clsx(
+              'max-w-[800px] mx-auto bg-elevated border border-border rounded-2xl shadow-md',
+              'flex items-end gap-2 pl-4 pr-3 py-3 transition-all duration-200 input-glow',
+            )}
           >
-            发送
-          </button>
-        )}
-      </footer>
+            <textarea
+              ref={textareaRef}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSend();
+                }
+              }}
+              placeholder={isLoggedIn ? '发消息, Shift+Enter 换行...' : '登录后可发送消息, 未登录将暂存...'}
+              disabled={sending}
+              rows={1}
+              className="flex-1 resize-none max-h-[200px] py-2 text-[15px] leading-relaxed text-text-primary placeholder:text-text-muted"
+            />
+            {sending ? (
+              <button
+                onClick={handleStop}
+                className="w-9 h-9 rounded-full bg-hover text-text-secondary flex items-center justify-center transition-colors duration-200 hover:bg-active"
+              >
+                <Icon name="square" size={14} />
+              </button>
+            ) : (
+              <button
+                onClick={() => handleSend()}
+                disabled={!input.trim()}
+                className={clsx(
+                  'w-9 h-9 rounded-full flex items-center justify-center transition-all duration-200',
+                  input.trim()
+                    ? 'bg-gradient-brand text-white shadow-sm hover:-translate-y-px'
+                    : 'bg-hover text-text-muted',
+                )}
+              >
+                <Icon name="arrowUp" size={16} />
+              </button>
+            )}
+          </div>
+          <div className="text-center text-xs text-text-muted mt-2">
+            AI 生成的内容仅供参考, 重要信息请核实
+          </div>
+        </div>
+      </main>
 
       <LoginModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
-        onSuccess={() => {
-          setHint('登录成功, 正在发送暂存消息...');
-        }}
+        onSuccess={() => setHint('登录成功, 正在发送暂存消息...')}
       />
     </div>
   );

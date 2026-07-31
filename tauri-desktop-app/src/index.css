@@ -1,23 +1,76 @@
-:root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
-    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
-  font-size: 14px;
-  line-height: 1.5;
-  color: #1f2328;
-  background: #f6f8fa;
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html, body, #root {
+    height: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    @apply bg-app text-text-primary antialiased;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+      'Hiragino Sans GB', 'Microsoft YaHei', system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  button {
+    @apply cursor-pointer border-0 bg-transparent text-inherit;
+    font: inherit;
+  }
+
+  input, textarea {
+    @apply text-inherit border-0 outline-none bg-transparent;
+    font: inherit;
+  }
 }
 
-* {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
+@layer components {
+  /* 渐变文字 - 用于品牌标题 */
+  .text-gradient {
+    @apply bg-gradient-brand bg-clip-text text-transparent;
+  }
+
+  /* 渐变品牌按钮 */
+  .btn-brand {
+    @apply bg-gradient-brand text-white shadow-sm transition-all duration-200;
+  }
+  .btn-brand:hover:not(:disabled) {
+    @apply -translate-y-px shadow-md;
+  }
+  .btn-brand:disabled {
+    @apply opacity-50 cursor-not-allowed;
+  }
+
+  /* 玻璃态 top bar */
+  .glass-bar {
+    @apply bg-app/80 backdrop-blur-xl border-b border-border;
+  }
+
+  /* 输入框 focus 时的发光 */
+  .input-glow:focus-within {
+    @apply border-primary shadow-primary-glow;
+  }
 }
 
-html, body, #root {
-  height: 100%;
-}
+@layer utilities {
+  /* 自定义滚动条 */
+  .scrollbar-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+  .scrollbar-thin::-webkit-scrollbar-track { background: transparent; }
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    @apply bg-border-strong rounded-full;
+    transition: background 200ms;
+  }
+  .scrollbar-thin::-webkit-scrollbar-thumb:hover { @apply bg-text-muted; }
 
-button {
-  font: inherit;
-  cursor: pointer;
+  /* 多行省略 */
+  .line-clamp-2 {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
 }
