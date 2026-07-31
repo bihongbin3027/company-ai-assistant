@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
 // Tauri 2 推荐配置: 固定端口, 关闭清屏 (不清 Tauri 日志)
-export default defineConfig(async () => ({
+export default defineConfig(() => ({
   plugins: [react()],
   clearScreen: false,
   server: {
@@ -21,7 +21,7 @@ export default defineConfig(async () => ({
   envPrefix: ['VITE_', 'TAURI_'],
   build: {
     target: 'es2021',
-    minify: !process.env.TAURI_DEBUG ? 'esbuild' : false,
+    minify: !process.env.TAURI_DEBUG ? ('esbuild' as const) : false,
     sourcemap: !!process.env.TAURI_DEBUG,
   },
 }));
