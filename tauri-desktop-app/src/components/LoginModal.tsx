@@ -34,19 +34,29 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps): JSX.E
     setError(null);
     setLoading(true);
     try {
+      // 统一响应体: { code, data: { access_token, user }, message, timestamp }
       const { data } = await http.post<{
-        access_token: string;
-        user: { id: string; username: string };
+        code: number;
+        data: { access_token: string; user: { id: string; username: string } } | null;
+        message: string;
+        timestamp: number;
       }>('/auth/login', { username, password });
+
+      if (data.code !== 200 || !data.data) {
+        throw new Error(data.message || '登录失败, 请稍后再试');
+      }
+
       setLogin({
-        token: data.access_token,
-        userId: data.user.id,
-        username: data.user.username,
+        token: data.data.access_token,
+        userId: data.data.user.id,
+        username: data.data.user.username,
       });
       onSuccess();
       onClose();
     } catch (err: any) {
-      setError(err?.response?.data?.message ?? '登录失败, 请稍后再试');
+      // 兼容 axios 抛错 (HttpExceptionFilter 包成 { code, data, message, timestamp })
+      // 和上面手动抛的 Error
+      setError(err?.response?.data?.message ?? err?.message ?? '登录失败, 请稍后再试');
     } finally {
       setLoading(false);
     }

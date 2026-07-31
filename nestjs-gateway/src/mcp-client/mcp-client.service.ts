@@ -1,8 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import type { Tool as McpTool } from '@modelcontextprotocol/sdk/types.js';
+import { PinoLoggerService } from '../common/logger/pino-logger.service';
 
 /** OpenAI / MiniMax Function Calling 格式 */
 export interface OpenAITool {
@@ -29,11 +30,13 @@ export interface UserContext {
  */
 @Injectable()
 export class McpClientService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(McpClientService.name);
   private client: Client | null = null;
   private mcpTools: McpTool[] = [];
 
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly logger: PinoLoggerService,
+    private readonly config: ConfigService,
+  ) {}
 
   async onModuleInit(): Promise<void> {
     const cmd = this.config.get<string>('MCP_SERVER_CMD', 'node');

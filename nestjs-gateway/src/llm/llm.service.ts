@@ -1,8 +1,9 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import OpenAI from 'openai';
 import { ChatCompletionMessageParam, ChatCompletionToolMessageParam } from 'openai/resources/chat/completions';
 import { McpClientService, UserContext } from '../mcp-client/mcp-client.service';
+import { PinoLoggerService } from '../common/logger/pino-logger.service';
 
 /** 流式事件类型, SSE 推给前端 */
 export type StreamEvent =
@@ -32,7 +33,6 @@ const DEFAULT_SYSTEM_PROMPT = `你是"企业 AI 助手", 服务于企业内部�
 
 @Injectable()
 export class LlmService {
-  private readonly logger = new Logger(LlmService.name);
   private readonly client: OpenAI;
   private readonly model: string;
   /** Function Calling 最大递归层数, 防呆 */
@@ -41,6 +41,7 @@ export class LlmService {
   private _lastThinking = '';
 
   constructor(
+    private readonly logger: PinoLoggerService,
     private readonly config: ConfigService,
     private readonly mcp: McpClientService,
   ) {
@@ -48,7 +49,7 @@ export class LlmService {
       apiKey: this.config.get<string>('MINIMAX_API_KEY'),
       baseURL: this.config.get<string>('MINIMAX_BASE_URL'),
     });
-    this.model = this.config.get<string>('MINIMAX_MODEL', 'MiniMax-Text-01');
+    this.model = this.config.get<string>('MINIMAX_MODEL', 'MiniMax-M3');
   }
 
   /** 同步入口: 跑完整个 function calling 闭环, 返回最终文本 */
@@ -180,7 +181,10 @@ export class LlmService {
         } catch (err) {
           isError = true;
           toolResult = err instanceof Error ? err.message : String(err);
-          this.logger.error(`MCP callTool failed: ${name}`, err as Error);
+          this.logger.error(
+            `MCP callTool failed: ${name}`,
+            err instanceof Error ? err.stack : String(err),
+          );
         }
 
         const toolMessage: ChatCompletionToolMessageParam = {

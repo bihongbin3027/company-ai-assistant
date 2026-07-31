@@ -1,8 +1,10 @@
-import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import axios, { AxiosError } from 'axios';
 import { JwtPayload } from '../common/interfaces/jwt-payload.interface';
+import { PinoLoggerService } from '../common/logger/pino-logger.service';
+import { ResponseHelper, ApiResponse } from '../common/response/response.helper';
 
 export interface LoginResult {
   access_token: string;
@@ -22,14 +24,13 @@ export interface LoginResult {
  */
 @Injectable()
 export class AuthService {
-  private readonly logger = new Logger(AuthService.name);
-
   constructor(
+    private readonly logger: PinoLoggerService,
     private readonly config: ConfigService,
     private readonly jwt: JwtService,
   ) {}
 
-  async login(userName: string, password: string): Promise<LoginResult> {
+  async login(userName: string, password: string): Promise<ApiResponse<LoginResult>> {
     const baseUrl = this.config.get<string>('PUBLIC_AUTH_API_BASE_URL');
     const loginPath = this.config.get<string>('PUBLIC_AUTH_LOGIN_PATH', '/basic/login');
 
@@ -72,14 +73,18 @@ export class AuthService {
         upstreamToken,
       });
 
-      return {
-        access_token,
-        user: {
-          id: String(user.id),
-          username: user.cname ?? userName,
-          ...user,
+      // 统一响应体: { code: 200, data: { access_token, user }, message, timestamp }
+      return ResponseHelper.ok(
+        {
+          access_token,
+          user: {
+            id: String(user.id),
+            username: user.cname ?? userName,
+            ...user,
+          },
         },
-      };
+        '登录成功',
+      );
     } catch (err) {
       if (err instanceof AxiosError) {
         const status = err.response?.status;

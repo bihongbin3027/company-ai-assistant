@@ -4,6 +4,7 @@ import { LoginDto } from './dto/login.dto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { CurrentUser } from '../common/decorators/current-user.decorator';
 import { AuthenticatedUser } from '../common/interfaces/jwt-payload.interface';
+import { ApiResponse, ResponseHelper } from '../common/response/response.helper';
 
 @Controller('auth')
 export class AuthController {
@@ -12,9 +13,10 @@ export class AuthController {
   /**
    * 公开接口: 登录代理
    * Tauri -> /auth/login -> 公网 API -> 签发内部 JWT -> 返回 Tauri
+   * 统一响应体: { code: 200, data: { access_token, user }, message, timestamp }
    */
   @Post('login')
-  async login(@Body() dto: LoginDto): Promise<LoginResult> {
+  async login(@Body() dto: LoginDto): Promise<ApiResponse<LoginResult>> {
     return this.auth.login(dto.username, dto.password);
   }
 
@@ -24,7 +26,7 @@ export class AuthController {
    */
   @UseGuards(JwtAuthGuard)
   @Get('me')
-  me(@CurrentUser() user: AuthenticatedUser): AuthenticatedUser {
-    return user;
+  me(@CurrentUser() user: AuthenticatedUser): ApiResponse<AuthenticatedUser> {
+    return ResponseHelper.ok(user);
   }
 }

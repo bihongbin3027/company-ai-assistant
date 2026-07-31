@@ -1,12 +1,25 @@
 import { NestFactory } from '@nestjs/core';
-import { ValidationPipe, Logger } from '@nestjs/common';
+import { ValidationPipe } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AppModule } from './app.module';
+import { PinoLoggerService } from './common/logger/pino-logger.service';
+import { AllExceptionsFilter } from './common/filters/all-exceptions.filter';
+import { HttpExceptionFilter } from './common/filters/http-exception.filter';
 
 async function bootstrap(): Promise<void> {
+  // 实例化 logger, 直接喂给 NestFactory, 这样早期日志 (Module init 阶段) 也走 pino
+  const pinoLogger = new PinoLoggerService();
+
   const app = await NestFactory.create(AppModule, {
-    logger: ['log', 'error', 'warn', 'debug'],
+    bufferLogs: true,
   });
+  app.useLogger(pinoLogger);
+
+  // 全局异常过滤器 (顺序: 先 HttpException, 再 AllExceptions 兜底)
+  app.useGlobalFilters(
+    new HttpExceptionFilter(pinoLogger),
+    new AllExceptionsFilter(pinoLogger),
+  );
 
   app.useGlobalPipes(
     new ValidationPipe({
@@ -16,7 +29,6 @@ async function bootstrap(): Promise<void> {
     }),
   );
 
-  // CORS: Tauri 桌面端通常不需要跨域，但保留配置以便调试
   app.enableCors({
     origin: true,
     credentials: true,
@@ -26,7 +38,7 @@ async function bootstrap(): Promise<void> {
   const port = config.get<number>('PORT', 3000);
 
   await app.listen(port);
-  Logger.log(`NestJS Gateway listening on http://localhost:${port}`, 'Bootstrap');
+  pinoLogger.log(`NestJS Gateway listening on http://localhost:${port}`, 'Bootstrap');
 }
 
 bootstrap().catch((err) => {
