@@ -62,13 +62,13 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps): JSX.E
         onClick={(e) => e.stopPropagation()}
         className="w-[400px] p-8 bg-elevated rounded-2xl shadow-xl relative animate-fade-in"
       >
-        {/* 关闭按钮 */}
+        {/* 关闭按钮 - 卡片右上角内侧 */}
         <button
           type="button"
           onClick={onClose}
-          className="absolute top-4 right-4 w-7 h-7 rounded-md flex items-center justify-center text-text-muted transition-colors duration-200 hover:bg-hover hover:text-text-primary"
+          className="absolute top-3 right-3 w-8 h-8 rounded-full bg-elevated border border-border shadow-sm flex items-center justify-center text-text-muted transition-all duration-200 hover:bg-hover hover:text-text-primary"
         >
-          <Icon name="x" size={16} />
+          <Icon name="x" size={14} />
         </button>
 
         {/* 头部 Logo + 标题 */}

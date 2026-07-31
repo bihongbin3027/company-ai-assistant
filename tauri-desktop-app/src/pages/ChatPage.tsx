@@ -1,14 +1,16 @@
 /**
  * ChatPage - 主界面
- *   布局: 侧边栏 | 顶部 | 消息流 | 浮动输入框
- *   风格: Tailwind 实现, 视觉与 inline-style 版本一致
+ *   消息持久化在 useConversationStore (localStorage)
  */
 import { useEffect, useRef, useState } from 'react';
 import clsx from 'clsx';
 import { useAuthStore } from '../stores/auth';
+import { useConversationStore } from '../stores/conversations';
 import { LoginModal } from '../components/LoginModal';
+import { ConfirmDialog } from '../components/ConfirmDialog';
 import { MessageList } from '../components/MessageList';
 import { EmptyState } from '../components/EmptyState';
+import { ConversationItem } from '../components/ConversationItem';
 import { Icon, type IconName } from '../components/Icon';
 import { streamChat } from '../lib/sse';
 import type { Message } from '../types/chat';
@@ -34,12 +36,31 @@ export function ChatPage(): JSX.Element {
   const setPendingMessage = useAuthStore((s) => s.setPendingMessage);
   const logout = useAuthStore((s) => s.logout);
 
+  // ===== 会话 store =====
+  const conversations = useConversationStore((s) => s.conversations);
+  const currentId = useConversationStore((s) => s.currentId);
+  const createConversation = useConversationStore((s) => s.createConversation);
+  const selectConversation = useConversationStore((s) => s.selectConversation);
+  const deleteConversation = useConversationStore((s) => s.deleteConversation);
+  const addMessage = useConversationStore((s) => s.addMessage);
+  const updateMessage = useConversationStore((s) => s.updateMessage);
+
+  // 当前会话的消息 (派生)
+  const currentConv = conversations.find((c) => c.id === currentId) ?? null;
+  const messages = currentConv?.messages ?? [];
+
   const [modalOpen, setModalOpen] = useState(false);
   const [input, setInput] = useState('');
-  const [messages, setMessages] = useState<Message[]>([]);
   const [sending, setSending] = useState(false);
   const [hint, setHint] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
+
+  // 统一管理两类二次确认: 删除会话 / 登出
+  const [pendingAction, setPendingAction] = useState<
+    | { type: 'delete'; id: string; title: string }
+    | { type: 'logout' }
+    | null
+  >(null);
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -47,11 +68,21 @@ export function ChatPage(): JSX.Element {
 
   const gatewayUrl = import.meta.env.VITE_GATEWAY_URL ?? 'http://localhost:3000';
 
+  // 首次进入若无会话, 自动建一个
+  useEffect(() => {
+    if (conversations.length === 0) {
+      createConversation();
+    } else if (!currentId) {
+      // 有会话但没选中, 选中最近一个
+      selectConversation(conversations[0].id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages]);
 
-  // 输入框 auto-resize
   useEffect(() => {
     const el = textareaRef.current;
     if (!el) return;
@@ -59,6 +90,7 @@ export function ChatPage(): JSX.Element {
     el.style.height = Math.min(el.scrollHeight, 200) + 'px';
   }, [input]);
 
+  /** 真实发消息 + 流式渲染 */
   const sendToStream = async (text: string): Promise<void> => {
     if (!text.trim() || !token) return;
     setSending(true);
@@ -73,8 +105,11 @@ export function ChatPage(): JSX.Element {
       streaming: true,
       toolCalls: [],
     };
-    setMessages((prev) => [...prev, userMsg, assistantMsg]);
 
+    addMessage(userMsg);
+    addMessage(assistantMsg);
+
+    // 拿当前会话的历史 (快照)
     const history = [...messages, userMsg].map((m) => ({
       role: m.role as 'user' | 'assistant',
       content: m.role === 'assistant' ? m.content : (m as { content: string }).content,
@@ -89,55 +124,49 @@ export function ChatPage(): JSX.Element {
         abortRef.current.signal,
       )) {
         if (ev.type === 'text') {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, content: m.content + ev.text } : m)),
-          );
+          updateMessage(assistantId, (m) => {
+            if (m.role !== 'assistant') return m;
+            return { ...m, content: m.content + ev.text };
+          });
         } else if (ev.type === 'tool_call') {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantId && m.role === 'assistant'
-                ? {
-                    ...m,
-                    toolCalls: [
-                      ...m.toolCalls,
-                      { id: crypto.randomUUID(), name: ev.name, args: ev.args, status: 'running' },
-                    ],
-                  }
-                : m,
-            ),
-          );
+          updateMessage(assistantId, (m) => {
+            if (m.role !== 'assistant') return m;
+            return {
+              ...m,
+              toolCalls: [
+                ...m.toolCalls,
+                { id: crypto.randomUUID(), name: ev.name, args: ev.args, status: 'running' },
+              ],
+            };
+          });
         } else if (ev.type === 'tool_result') {
-          setMessages((prev) =>
-            prev.map((m) => {
-              if (m.id !== assistantId || m.role !== 'assistant') return m;
-              const toolCalls = [...m.toolCalls];
-              for (let i = toolCalls.length - 1; i >= 0; i--) {
-                if (toolCalls[i].name === ev.name && toolCalls[i].status === 'running') {
-                  const resultStr = typeof ev.result === 'string' ? ev.result : JSON.stringify(ev.result, null, 2);
-                  toolCalls[i] = { ...toolCalls[i], status: 'success', result: resultStr };
-                  break;
-                }
+          updateMessage(assistantId, (m) => {
+            if (m.role !== 'assistant') return m;
+            const toolCalls = [...m.toolCalls];
+            for (let i = toolCalls.length - 1; i >= 0; i--) {
+              if (toolCalls[i].name === ev.name && toolCalls[i].status === 'running') {
+                const resultStr = typeof ev.result === 'string' ? ev.result : JSON.stringify(ev.result, null, 2);
+                toolCalls[i] = { ...toolCalls[i], status: 'success', result: resultStr };
+                break;
               }
-              return { ...m, toolCalls };
-            }),
-          );
+            }
+            return { ...m, toolCalls };
+          });
         } else if (ev.type === 'done') {
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, streaming: false } : m)),
-          );
+          updateMessage(assistantId, (m) => (m.role === 'assistant' ? { ...m, streaming: false } : m));
         } else if (ev.type === 'error') {
-          setMessages((prev) =>
-            prev.map((m) =>
-              m.id === assistantId ? { ...m, streaming: false, content: m.content + `\n\n[错误: ${ev.message}]` } : m,
-            ),
-          );
+          updateMessage(assistantId, (m) => {
+            if (m.role !== 'assistant') return m;
+            return { ...m, streaming: false, content: m.content + `\n\n[错误: ${ev.message}]` };
+          });
         }
       }
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      setMessages((prev) =>
-        prev.map((m) => (m.id === assistantId ? { ...m, streaming: false, content: m.content + `\n\n[错误: ${message}]` } : m)),
-      );
+      updateMessage(assistantId, (m) => {
+        if (m.role !== 'assistant') return m;
+        return { ...m, streaming: false, content: m.content + `\n\n[错误: ${message}]` };
+      });
     } finally {
       setSending(false);
       abortRef.current = null;
@@ -170,6 +199,10 @@ export function ChatPage(): JSX.Element {
 
   const handleStop = (): void => abortRef.current?.abort();
 
+  const handleNewConversation = (): void => {
+    createConversation();
+  };
+
   return (
     <div className="flex h-full bg-app">
       {/* ============== 侧边栏 ============== */}
@@ -198,7 +231,7 @@ export function ChatPage(): JSX.Element {
         {/* 新对话按钮 */}
         <div className="px-3 pb-3">
           <button
-            onClick={() => setMessages([])}
+            onClick={handleNewConversation}
             className="w-full flex items-center gap-2.5 px-3.5 py-2.5 bg-elevated border border-border rounded-md text-sm font-medium text-text-primary shadow-xs transition-all duration-200 hover:bg-hover hover:shadow-sm"
           >
             <Icon name="plus" size={16} />
@@ -206,21 +239,33 @@ export function ChatPage(): JSX.Element {
           </button>
         </div>
 
-        {/* 历史会话占位 */}
+        {/* 历史会话列表 */}
         <div className="flex-1 px-3 overflow-auto scrollbar-thin">
           <div className="text-[11px] font-medium tracking-wider uppercase text-text-muted px-2 pt-3 pb-1.5">
-            历史会话
+            历史会话 ({conversations.length})
           </div>
-          <div className="text-sm text-text-muted px-3 py-2 italic">
-            暂无历史对话
-          </div>
+          {conversations.length === 0 ? (
+            <div className="text-sm text-text-muted px-3 py-2 italic">暂无历史对话</div>
+          ) : (
+            <div className="flex flex-col gap-0.5 pb-2">
+              {conversations.map((c) => (
+                <ConversationItem
+                  key={c.id}
+                  conv={c}
+                  active={c.id === currentId}
+                  onSelect={() => selectConversation(c.id)}
+                  onDelete={() => setPendingAction({ type: 'delete', id: c.id, title: c.title })}
+                />
+              ))}
+            </div>
+          )}
         </div>
 
         {/* 底部用户区 */}
         <div className="p-3 border-t border-border">
           {isLoggedIn ? (
             <button
-              onClick={logout}
+              onClick={() => setPendingAction({ type: 'logout' })}
               className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-md transition-colors duration-200 hover:bg-hover"
             >
               <div className="w-8 h-8 rounded-full bg-gradient-brand text-white flex items-center justify-center font-semibold text-sm">
@@ -230,7 +275,7 @@ export function ChatPage(): JSX.Element {
                 <div className="text-sm font-medium truncate">{username ?? '用户'}</div>
                 <div className="text-xs text-text-muted">点击登出</div>
               </div>
-              <Icon name="logout" size={14} color="var(--text-muted)" />
+              <Icon name="logout" size={14} style={{ color: 'var(--text-muted)' }} />
             </button>
           ) : (
             <button
@@ -255,10 +300,12 @@ export function ChatPage(): JSX.Element {
               <Icon name="menu" size={18} />
             </button>
             <div>
-              <div className="text-sm font-semibold">MiniMax-M3</div>
+              <div className="text-sm font-semibold">{currentConv?.title ?? '企业 AI 助手'}</div>
               <div className="text-xs text-text-muted flex items-center gap-1">
                 <span className="w-1.5 h-1.5 rounded-full bg-success" />
-                在线
+                {currentConv
+                  ? `${currentConv.messages.length} 条消息`
+                  : 'MiniMax-M3 在线'}
               </div>
             </div>
           </div>
@@ -343,6 +390,29 @@ export function ChatPage(): JSX.Element {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         onSuccess={() => setHint('登录成功, 正在发送暂存消息...')}
+      />
+
+      <ConfirmDialog
+        open={pendingAction !== null}
+        title={pendingAction?.type === 'delete' ? '删除会话' : '登出'}
+        message={
+          pendingAction?.type === 'delete'
+            ? `确定要删除"${pendingAction.title}"吗? 该操作无法撤销。`
+            : '登出后需要重新登录才能继续对话, 确定要登出吗?'
+        }
+        confirmText={pendingAction?.type === 'delete' ? '删除' : '登出'}
+        cancelText="取消"
+        variant={pendingAction?.type === 'delete' ? 'danger' : 'default'}
+        icon={pendingAction?.type === 'delete' ? 'x' : 'logout'}
+        onConfirm={() => {
+          if (pendingAction?.type === 'delete') {
+            deleteConversation(pendingAction.id);
+          } else if (pendingAction?.type === 'logout') {
+            logout();
+          }
+          setPendingAction(null);
+        }}
+        onCancel={() => setPendingAction(null)}
       />
     </div>
   );

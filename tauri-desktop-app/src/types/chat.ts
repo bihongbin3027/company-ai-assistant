@@ -6,6 +6,14 @@ export type StreamEvent =
   | { type: 'done'; finishReason: string }
   | { type: 'error'; message: string };
 
+export type ToolCallBlock = {
+  id: string;
+  name: string;
+  args: Record<string, unknown>;
+  status: 'pending' | 'running' | 'success' | 'error';
+  result?: string;
+};
+
 /** UI 上的消息块 (统一管理 user / assistant / tool 状态) */
 export type Message =
   | { id: string; role: 'user'; content: string }
@@ -19,10 +27,12 @@ export type Message =
       toolCalls: ToolCallBlock[];
     };
 
-export type ToolCallBlock = {
+/** 单次会话: 一组消息 + 元信息, 持久化到 localStorage */
+export interface Conversation {
   id: string;
-  name: string;
-  args: Record<string, unknown>;
-  status: 'pending' | 'running' | 'success' | 'error';
-  result?: string;
-};
+  /** 显示在侧边栏的标题, 首次发送消息时自动取前 30 字 */
+  title: string;
+  messages: Message[];
+  createdAt: number;
+  updatedAt: number;
+}

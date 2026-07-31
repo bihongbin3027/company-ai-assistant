@@ -17,6 +17,7 @@ interface Props {
   color?: string;
   style?: CSSProperties;
   strokeWidth?: number;
+  className?: string;
 }
 
 const PATHS: Record<IconName, JSX.Element> = {
@@ -108,7 +109,7 @@ const PATHS: Record<IconName, JSX.Element> = {
   ),
 };
 
-export function Icon({ name, size = 18, color = 'currentColor', style, strokeWidth = 1.75 }: Props): JSX.Element {
+export function Icon({ name, size = 18, color = 'currentColor', style, strokeWidth = 1.75, className }: Props): JSX.Element {
   // stroke 始终用 currentColor, 颜色通过 CSS color 传 (支持 var() / Tailwind class)
   return (
     <svg
@@ -121,6 +122,7 @@ export function Icon({ name, size = 18, color = 'currentColor', style, strokeWid
       strokeLinecap="round"
       strokeLinejoin="round"
       style={{ color, ...style }}
+      className={className}
       aria-hidden="true"
     >
       {PATHS[name]}
