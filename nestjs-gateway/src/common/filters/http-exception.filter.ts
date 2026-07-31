@@ -20,6 +20,7 @@ import {
 import { Request, Response } from 'express';
 import { PinoLoggerService } from '../logger/pino-logger.service';
 import { ApiResponse, ResponseHelper } from '../response/response.helper';
+import { getClientIp } from '../utils/client-ip';
 
 @Catch(HttpException)
 export class HttpExceptionFilter implements ExceptionFilter {
@@ -44,7 +45,7 @@ Request original url: ${request.originalUrl}
 
 Method: ${request.method}
 
-IP: ${request.ip}
+IP: ${getClientIp(request)}
 
 Status code: ${status}
 
