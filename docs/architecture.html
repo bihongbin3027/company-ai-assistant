@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <title>Company AI Assistant — 端到端架构（离线版）</title>
+  <style>
+    :root {
+      --bg: #fafafa;
+      --panel: #ffffff;
+      --border: #d4d4d8;
+      --text: #111827;
+      --muted: #6b7280;
+      --accent: #2563eb;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.6;
+    }
+    .wrap { max-width: 1480px; margin: 0 auto; padding: 32px; }
+    h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: -0.01em; }
+    h2 {
+      font-size: 20px; margin: 48px 0 12px; padding-bottom: 8px;
+      border-bottom: 2px solid var(--border);
+    }
+    .sub { color: var(--muted); margin: 0 0 24px; font-size: 14px; }
+    .panel {
+      background: var(--panel); border: 1px solid var(--border);
+      border-radius: 12px; padding: 16px; margin-bottom: 16px;
+      box-shadow: 0 1px 2px rgba(0,0,0,0.04);
+      overflow-x: auto;
+    }
+    .panel svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+    .nav {
+      position: sticky; top: 0; z-index: 10;
+      background: rgba(255,255,255,0.92); backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border); padding: 12px 32px;
+      display: flex; gap: 18px; font-size: 14px;
+    }
+    .nav a { color: var(--accent); text-decoration: none; }
+    .nav a:hover { text-decoration: underline; }
+    .legend { font-size: 13px; color: var(--muted); margin: 8px 0 0; }
+    .legend span { display: inline-block; margin-right: 16px; }
+    .swatch {
+      display: inline-block; width: 12px; height: 12px; border-radius: 3px;
+      vertical-align: -1px; margin-right: 4px; border: 1px solid;
+    }
+  </style>
+</head>
+<body>
+  <nav class="nav">
+    <a href="#flow">1. 端到端流程</a>
+    <a href="#arch">2. 三层架构</a>
+    <a href="#keypoints">3. 关键设计</a>
+  </nav>
+
+  <div class="wrap">
+    <h1>Company AI Assistant — 端到端架构</h1>
+    <p class="sub">客户端提问 → NestJS Gateway → MCP Server → LLM → 回到客户端（纯静态，零外部依赖）</p>
+
+    <!-- ============ 1. 端到端流程图 ============ -->
+    <h2 id="flow">1. 端到端流程图（一次问答的完整链路）</h2>
+    <div class="panel">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 1200" font-family="-apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="14">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+          </marker>
+          <marker id="arrGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#16a34a"/>
+          </marker>
+          <marker id="arrRed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#dc2626"/>
+          </marker>
+          <marker id="arrBlue" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#2563eb"/>
+          </marker>
+        </defs>
+
+        <!-- 客户端 swimlane -->
+        <rect x="40" y="20" width="820" height="180" rx="12" fill="#e3f2fd" stroke="#1976d2" stroke-width="1.5"/>
+        <text x="60" y="46" font-weight="700" fill="#0d47a1">🖥️ Tauri 客户端 (tauri-desktop-app)</text>
+
+        <!-- 服务端 swimlane -->
+        <rect x="40" y="220" width="820" height="700" rx="12" fill="#fff3e0" stroke="#f57c00" stroke-width="1.5"/>
+        <text x="60" y="246" font-weight="700" fill="#e65100">⚙️ NestJS Gateway (nestjs-gateway, :3000)</text>
+
+        <!-- MCP swimlane -->
+        <rect x="40" y="940" width="820" height="240" rx="12" fill="#f3e5f5" stroke="#7b1fa2" stroke-width="1.5"/>
+        <text x="60" y="966" font-weight="700" fill="#4a148c">🔧 MCP Server (stdio 子进程)</text>
+
+        <!-- ===== 节点 ===== -->
+
+        <!-- 1. 用户输入 -->
+        <rect x="340" y="70" width="220" height="44" rx="8" fill="#fff" stroke="#374151"/>
+        <text x="450" y="97" text-anchor="middle">用户在 ChatPage 输入问题</text>
+
+        <!-- 2. 构造消息 -->
+        <rect x="320" y="140" width="260" height="44" rx="8" fill="#fff" stroke="#374151"/>
+        <text x="450" y="167" text-anchor="middle">addMessage + snapshot history</text>
+
+        <!-- 3. POST /chat/sse-raw -->
+        <rect x="300" y="270" width="300" height="44" rx="8" fill="#fff" stroke="#2563eb" stroke-width="2"/>
+        <text x="450" y="297" text-anchor="middle" fill="#1e40af" font-weight="600">POST /chat/sse-raw (Authorization: Bearer JWT)</text>
+
+        <!-- 4. JwtAuthGuard -->
+        <rect x="320" y="340" width="260" height="44" rx="8" fill="#fff" stroke="#374151"/>
+        <text x="450" y="367" text-anchor="middle">JwtAuthGuard 验签 → @CurrentUser</text>
+
+        <!-- 5. ValidationPipe -->
+        <rect x="320" y="410" width="260" height="44" rx="8" fill="#fff" stroke="#374151"/>
+        <text x="450" y="437" text-anchor="middle">ValidationPipe 校验 ChatDto</text>
+
+        <!-- 6. LlmService + system prompt -->
+        <rect x="280" y="480" width="340" height="44" rx="8" fill="#fff" stroke="#374151"/>
+        <text x="450" y="507" text-anchor="middle">LlmService.chatStream + withSystemPrompt</text>
+
+        <!-- 7. LLM 调用 (loop 入口) -->
+        <rect x="300" y="550" width="300" height="44" rx="8" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+        <text x="450" y="577" text-anchor="middle" fill="#1e40af" font-weight="600">chat.completions.create → MiniMax-M3</text>
+
+        <!-- 8. 决策菱形 -->
+        <polygon points="450,620 580,675 450,730 320,675" fill="#fef9c3" stroke="#ca8a04" stroke-width="2"/>
+        <text x="450" y="670" text-anchor="middle" font-weight="600">LLM 决策</text>
+        <text x="450" y="690" text-anchor="middle" font-size="12">finish_reason / tool_calls?</text>
+
+        <!-- 8a. 文本路径 -->
+        <rect x="40" y="650" width="220" height="50" rx="8" fill="#dcfce7" stroke="#16a34a" stroke-width="1.5"/>
+        <text x="150" y="675" text-anchor="middle" fill="#15803d" font-weight="600">stop / 无 tool_calls</text>
+        <text x="150" y="693" text-anchor="middle" fill="#15803d" font-size="12">splitThinkTags()</text>
+
+        <!-- 8b. 工具路径 -->
+        <rect x="640" y="650" width="220" height="50" rx="8" fill="#fee2e2" stroke="#dc2626" stroke-width="1.5"/>
+        <text x="750" y="675" text-anchor="middle" fill="#b91c1c" font-weight="600">tool_calls 非空</text>
+        <text x="750" y="693" text-anchor="middle" fill="#b91c1c" font-size="12">→ callTool</text>
+
+        <!-- 9. yield 最终事件 -->
+        <rect x="40" y="780" width="220" height="50" rx="8" fill="#fff" stroke="#374151"/>
+        <text x="150" y="805" text-anchor="middle">yield thinking + text + done</text>
+        <text x="150" y="823" text-anchor="middle" font-size="12" fill="#6b7280">(走 SSE 流)</text>
+
+        <!-- 10. MCP 工具调用 (stdio) -->
+        <rect x="540" y="980" width="320" height="50" rx="8" fill="#fff" stroke="#7b1fa2" stroke-width="2"/>
+        <text x="700" y="1005" text-anchor="middle" fill="#4a148c" font-weight="600">MCP Server: JSON-RPC over stdio</text>
+        <text x="700" y="1023" text-anchor="middle" fill="#4a148c" font-size="12">tools/call → ToolRegistry → handler</text>
+
+        <!-- 11. Tool 返回结果 -->
+        <rect x="60" y="980" width="380" height="50" rx="8" fill="#fff" stroke="#7b1fa2" stroke-width="2"/>
+        <text x="250" y="1005" text-anchor="middle" fill="#4a148c" font-weight="600">Tool Handler (zod 校验 + 业务逻辑)</text>
+        <text x="250" y="1023" text-anchor="middle" fill="#4a148c" font-size="12">→ 返回 content[0].text (JSON)</text>
+
+        <!-- 12. push tool message (回到 LLM) -->
+        <rect x="60" y="1070" width="800" height="50" rx="8" fill="#fff" stroke="#374151"/>
+        <text x="460" y="1095" text-anchor="middle">把 assistant + tool message push 回 messages</text>
+        <text x="460" y="1113" text-anchor="middle" font-size="12" fill="#6b7280">下一轮: LLM 拿到工具结果, 继续生成 → 回到步骤 7</text>
+
+        <!-- 13. SSE 推 + ChatPage 渲染 -->
+        <rect x="40" y="1160" width="820" height="30" rx="6" fill="#fef3c7" stroke="#ca8a04" stroke-width="1.5"/>
+        <text x="450" y="1180" text-anchor="middle" fill="#854d0e">SSE 流 → ChatPage 增量渲染 (text/tool_call/tool_result/done/error)</text>
+
+        <!-- ===== 连线 ===== -->
+        <line x1="450" y1="114" x2="450" y2="140" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="450" y1="184" x2="450" y2="270" stroke="#2563eb" stroke-width="2" marker-end="url(#arrBlue)"/>
+
+        <line x1="450" y1="314" x2="450" y2="340" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="450" y1="384" x2="450" y2="410" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="450" y1="454" x2="450" y2="480" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="450" y1="524" x2="450" y2="550" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+        <line x1="450" y1="594" x2="450" y2="620" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+
+        <!-- 决策左分支 (stop) -->
+        <line x1="320" y1="675" x2="260" y2="675" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+        <line x1="150" y1="700" x2="150" y2="780" stroke="#16a34a" stroke-width="2" marker-end="url(#arrGreen)"/>
+
+        <!-- 决策右分支 (tool) -->
+        <line x1="580" y1="675" x2="640" y2="675" stroke="#dc2626" stroke-width="2" marker-end="url(#arrRed)"/>
+        <line x1="750" y1="700" x2="750" y2="980" stroke="#dc2626" stroke-width="2" marker-end="url(#arrRed)"/>
+
+        <!-- 8a → 9 -->
+        <!-- already done above -->
+        <!-- 9 → 13 -->
+        <line x1="150" y1="830" x2="150" y2="1160" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)" stroke-dasharray="4,3"/>
+
+        <!-- MCP 内部: Server → Tool Handler -->
+        <line x1="540" y1="1005" x2="440" y2="1005" stroke="#7b1fa2" stroke-width="2" marker-end="url(#arr)"/>
+
+        <!-- Tool Handler → 12 -->
+        <line x1="250" y1="1030" x2="250" y2="1070" stroke="#7b1fa2" stroke-width="2" marker-end="url(#arr)"/>
+
+        <!-- 12 → 回到步骤 7 (loop 弧线) -->
+        <path d="M 460 1120 Q 460 1170 800 1170 Q 850 1170 850 600 Q 850 570 600 570" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="5,4" marker-end="url(#arrRed)"/>
+        <text x="845" y="850" font-size="12" fill="#dc2626" font-weight="600">循环</text>
+        <text x="845" y="868" font-size="12" fill="#dc2626" font-weight="600">≤ 5 轮</text>
+
+        <!-- 9 → 13 (SSE) -->
+        <line x1="150" y1="830" x2="150" y2="1160" stroke="#374151" stroke-width="1.5" marker-end="url(#arr)"/>
+
+        <!-- loop 标签框 -->
+        <rect x="280" y="540" width="340" height="270" rx="14" fill="none" stroke="#dc2626" stroke-width="1.5" stroke-dasharray="6,4"/>
+        <text x="290" y="558" font-size="12" fill="#dc2626" font-weight="700">Function Calling 循环</text>
+      </svg>
+      <p class="legend">
+        <span><span class="swatch" style="background:#e3f2fd;border-color:#1976d2"></span>客户端</span>
+        <span><span class="swatch" style="background:#fff3e0;border-color:#f57c00"></span>Gateway</span>
+        <span><span class="swatch" style="background:#f3e5f5;border-color:#7b1fa2"></span>MCP</span>
+        <span style="color:#16a34a">■ 文本路径 (stop)</span>
+        <span style="color:#dc2626">■ 工具路径 (tool_calls)</span>
+      </p>
+    </div>
+
+    <!-- ============ 2. 架构图 ============ -->
+    <h2 id="arch">2. 三层架构图（进程边界 + 协议）</h2>
+    <div class="panel">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 760" font-family="-apple-system, PingFang SC, Microsoft YaHei, sans-serif" font-size="13">
+        <defs>
+          <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+            <path d="M0,0 L10,5 L0,10 z" fill="#374151"/>
+          </marker>
+        </defs>
+
+        <!-- ===== 列 1: Tauri 客户端 ===== -->
+        <rect x="20" y="40" width="280" height="680" rx="14" fill="#e3f2fd" stroke="#1976d2" stroke-width="2"/>
+        <text x="40" y="70" font-weight="700" fill="#0d47a1" font-size="15">🖥️ Tauri 桌面端</text>
+        <text x="40" y="90" fill="#0d47a1" font-size="11">(tauri-desktop-app)</text>
+
+        <rect x="40" y="110" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="132" text-anchor="middle" font-weight="600">ChatPage.tsx</text>
+        <text x="160" y="150" text-anchor="middle" font-size="11" fill="#6b7280">UI / 状态管理</text>
+
+        <rect x="40" y="180" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="202" text-anchor="middle" font-weight="600">conversations store</text>
+        <text x="160" y="220" text-anchor="middle" font-size="11" fill="#6b7280">Zustand + localStorage</text>
+
+        <rect x="40" y="250" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="272" text-anchor="middle" font-weight="600">sse.ts</text>
+        <text x="160" y="290" text-anchor="middle" font-size="11" fill="#6b7280">fetch + ReadableStream</text>
+
+        <rect x="40" y="320" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="342" text-anchor="middle" font-weight="600">api/client.ts</text>
+        <text x="160" y="360" text-anchor="middle" font-size="11" fill="#6b7280">axios + Bearer 拦截器</text>
+
+        <rect x="40" y="390" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="412" text-anchor="middle" font-weight="600">LoginModal</text>
+        <text x="160" y="430" text-anchor="middle" font-size="11" fill="#6b7280">POST /auth/login</text>
+
+        <rect x="40" y="460" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="482" text-anchor="middle" font-weight="600">stores/auth.ts</text>
+        <text x="160" y="500" text-anchor="middle" font-size="11" fill="#6b7280">Zustand: token/user</text>
+
+        <rect x="40" y="530" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="552" text-anchor="middle" font-weight="600">stores/conversations.ts</text>
+        <text x="160" y="570" text-anchor="middle" font-size="11" fill="#6b7280">会话列表 + 消息</text>
+
+        <rect x="40" y="630" width="240" height="50" rx="8" fill="#fff" stroke="#1976d2"/>
+        <text x="160" y="652" text-anchor="middle" font-weight="600">ConfirmDialog</text>
+        <text x="160" y="670" text-anchor="middle" font-size="11" fill="#6b7280">删除会话 / 登出</text>
+
+        <!-- ===== 列 2: NestJS Gateway ===== -->
+        <rect x="360" y="40" width="400" height="680" rx="14" fill="#fff3e0" stroke="#f57c00" stroke-width="2"/>
+        <text x="380" y="70" font-weight="700" fill="#e65100" font-size="15">⚙️ NestJS Gateway</text>
+        <text x="380" y="90" fill="#e65100" font-size="11">(nestjs-gateway, :3000)</text>
+
+        <rect x="380" y="110" width="360" height="44" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="130" text-anchor="middle" font-weight="600">/auth/login (AuthController)</text>
+        <text x="560" y="146" text-anchor="middle" font-size="11" fill="#6b7280">→ AuthService.login → 公网</text>
+
+        <rect x="380" y="170" width="360" height="44" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="190" text-anchor="middle" font-weight="600">/chat/sse-raw (ChatController)</text>
+        <text x="560" y="206" text-anchor="middle" font-size="11" fill="#6b7280">→ LlmService.chatStream</text>
+
+        <rect x="380" y="230" width="360" height="40" rx="8" fill="#fef3c7" stroke="#ca8a04" stroke-dasharray="3,2"/>
+        <text x="560" y="255" text-anchor="middle" font-weight="600">JwtAuthGuard (全局)</text>
+
+        <rect x="380" y="285" width="170" height="40" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="465" y="310" text-anchor="middle">AuthService</text>
+
+        <rect x="570" y="285" width="170" height="40" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="655" y="310" text-anchor="middle">LlmService</text>
+
+        <rect x="380" y="340" width="360" height="44" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="360" text-anchor="middle" font-weight="600">McpClientService</text>
+        <text x="560" y="376" text-anchor="middle" font-size="11" fill="#6b7280">spawn 子进程 / stdio JSON-RPC</text>
+
+        <rect x="380" y="400" width="170" height="40" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="465" y="425" text-anchor="middle" font-size="12">HttpExceptionFilter</text>
+
+        <rect x="570" y="400" width="170" height="40" rx="8" fill="#dbeafe" stroke="#2563eb"/>
+        <text x="655" y="425" text-anchor="middle" font-size="12">AllExceptionsFilter</text>
+
+        <rect x="380" y="455" width="360" height="40" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="475" text-anchor="middle" font-weight="600">PinoLoggerService</text>
+        <text x="560" y="491" text-anchor="middle" font-size="11" fill="#6b7280">统一日志 + 颜色</text>
+
+        <rect x="380" y="510" width="360" height="40" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="530" text-anchor="middle" font-weight="600">HttpLoggerMiddleware</text>
+        <text x="560" y="546" text-anchor="middle" font-size="11" fill="#6b7280">每请求一行访问日志</text>
+
+        <rect x="380" y="565" width="360" height="40" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="585" text-anchor="middle" font-weight="600">ResponseHelper</text>
+        <text x="560" y="601" text-anchor="middle" font-size="11" fill="#6b7280">{code,data,message,timestamp}</text>
+
+        <rect x="380" y="620" width="360" height="40" rx="8" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="640" text-anchor="middle" font-weight="600">getClientIp()</text>
+        <text x="560" y="656" text-anchor="middle" font-size="11" fill="#6b7280">XFF / ::1 / IPv4-mapped IPv6</text>
+
+        <rect x="380" y="675" width="360" height="30" rx="6" fill="#fff" stroke="#f57c00"/>
+        <text x="560" y="695" text-anchor="middle" font-size="12">+ ValidationPipe / CORS / trust proxy</text>
+
+        <!-- ===== 列 3: MCP Server ===== -->
+        <rect x="820" y="40" width="240" height="500" rx="14" fill="#f3e5f5" stroke="#7b1fa2" stroke-width="2"/>
+        <text x="840" y="70" font-weight="700" fill="#4a148c" font-size="15">🔧 MCP Server</text>
+        <text x="840" y="90" fill="#4a148c" font-size="11">(mcp-server, stdio 子进程)</text>
+
+        <rect x="840" y="110" width="200" height="44" rx="8" fill="#fff" stroke="#7b1fa2"/>
+        <text x="940" y="132" text-anchor="middle" font-weight="600">Server</text>
+        <text x="940" y="148" text-anchor="middle" font-size="11" fill="#6b7280">JSON-RPC 路由</text>
+
+        <rect x="840" y="170" width="200" height="44" rx="8" fill="#fff" stroke="#7b1fa2"/>
+        <text x="940" y="192" text-anchor="middle" font-weight="600">ToolRegistry</text>
+        <text x="940" y="208" text-anchor="middle" font-size="11" fill="#6b7280">name → handler 映射</text>
+
+        <rect x="840" y="230" width="200" height="44" rx="8" fill="#fff" stroke="#7b1fa2"/>
+        <text x="940" y="252" text-anchor="middle" font-weight="600">get_user_profile</text>
+        <text x="940" y="268" text-anchor="middle" font-size="11" fill="#6b7280">员工资料 (Mock)</text>
+
+        <rect x="840" y="290" width="200" height="44" rx="8" fill="#fff" stroke="#7b1fa2"/>
+        <text x="940" y="312" text-anchor="middle" font-weight="600">query_company_policy</text>
+        <text x="940" y="328" text-anchor="middle" font-size="11" fill="#6b7280">公司制度 (Mock)</text>
+
+        <rect x="840" y="360" width="200" height="44" rx="8" fill="#fff" stroke="#7b1fa2"/>
+        <text x="940" y="382" text-anchor="middle" font-weight="600">zod 校验</text>
+        <text x="940" y="398" text-anchor="middle" font-size="11" fill="#6b7280">每个 tool 的输入 schema</text>
+
+        <rect x="840" y="430" width="200" height="80" rx="8" fill="#fff" stroke="#7b1fa2" stroke-dasharray="3,2"/>
+        <text x="940" y="455" text-anchor="middle" font-size="11" font-weight="600">⚠️ 调试日志只能</text>
+        <text x="940" y="473" text-anchor="middle" font-size="11" font-weight="600">走 console.error</text>
+        <text x="940" y="494" text-anchor="middle" font-size="11" fill="#6b7280">console.log 会污染</text>
+        <text x="940" y="508" text-anchor="middle" font-size="11" fill="#6b7280">stdin/stdout JSON-RPC</text>
+
+        <!-- ===== 列 4: 外部服务 ===== -->
+        <rect x="1100" y="40" width="180" height="380" rx="14" fill="#fafafa" stroke="#6b7280" stroke-width="1.5" stroke-dasharray="5,3"/>
+        <text x="1120" y="70" font-weight="700" fill="#374151" font-size="15">🌐 外部服务</text>
+
+        <rect x="1120" y="100" width="140" height="60" rx="8" fill="#fff" stroke="#6b7280"/>
+        <text x="1190" y="125" text-anchor="middle" font-weight="600">MiniMax-M3</text>
+        <text x="1190" y="143" text-anchor="middle" font-size="10" fill="#6b7280">api.minimaxi.com</text>
+        <text x="1190" y="155" text-anchor="middle" font-size="10" fill="#6b7280">/v1 (OpenAI 兼容)</text>
+
+        <rect x="1120" y="200" width="140" height="60" rx="8" fill="#fff" stroke="#6b7280"/>
+        <text x="1190" y="225" text-anchor="middle" font-weight="600">owt-admin</text>
+        <text x="1190" y="243" text-anchor="middle" font-size="10" fill="#6b7280">ndccloud.com</text>
+        <text x="1190" y="255" text-anchor="middle" font-size="10" fill="#6b7280">/basic/login</text>
+
+        <rect x="1120" y="300" width="140" height="80" rx="8" fill="#fff" stroke="#6b7280" stroke-dasharray="3,2"/>
+        <text x="1190" y="325" text-anchor="middle" font-size="11">登录代理</text>
+        <text x="1190" y="343" text-anchor="middle" font-size="11" fill="#6b7280">upstreamToken</text>
+        <text x="1190" y="361" text-anchor="middle" font-size="11" fill="#6b7280">→ 本地 JWT</text>
+
+        <!-- ===== 连线 (协议标签) ===== -->
+
+        <!-- sse.ts → /chat/sse-raw -->
+        <line x1="280" y1="275" x2="380" y2="192" stroke="#2563eb" stroke-width="2" marker-end="url(#arr2)"/>
+        <text x="290" y="218" font-size="11" fill="#1e40af" font-weight="600">POST SSE</text>
+        <text x="290" y="232" font-size="10" fill="#6b7280">Bearer JWT</text>
+
+        <!-- LoginModal → /auth/login -->
+        <line x1="280" y1="415" x2="380" y2="132" stroke="#2563eb" stroke-width="2" marker-end="url(#arr2)"/>
+        <text x="290" y="160" font-size="11" fill="#1e40af" font-weight="600">POST /auth/login</text>
+
+        <!-- AuthService → owt-admin -->
+        <line x1="740" y1="305" x2="1120" y2="225" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="5,3" marker-end="url(#arr2)"/>
+        <text x="900" y="255" font-size="11" fill="#7c3aed" font-weight="600">HTTPS form-urlencoded</text>
+        <text x="900" y="270" font-size="10" fill="#6b7280">Owt-Platform: manage</text>
+
+        <!-- LlmService → MiniMax-M3 -->
+        <line x1="740" y1="305" x2="1120" y2="125" stroke="#16a34a" stroke-width="2" marker-end="url(#arr2)"/>
+        <text x="900" y="170" font-size="11" fill="#15803d" font-weight="600">HTTPS OpenAI Chat</text>
+        <text x="900" y="185" font-size="10" fill="#6b7280">model: MiniMax-M3</text>
+
+        <!-- McpClientService ↔ MCP Server (双向) -->
+        <line x1="740" y1="362" x2="840" y2="132" stroke="#7c3aed" stroke-width="2" marker-end="url(#arr2)"/>
+        <line x1="820" y1="132" x2="730" y2="362" stroke="#7c3aed" stroke-width="0" stroke-dasharray="0"/>
+        <polygon points="820,132 815,140 825,140" fill="#7c3aed"/>
+        <text x="765" y="240" font-size="11" fill="#7c3aed" font-weight="600" transform="rotate(-25 765 240)">stdio JSON-RPC</text>
+        <text x="765" y="255" font-size="10" fill="#6b7280" transform="rotate(-25 765 255)">双向 / JSON-RPC 2.0</text>
+
+        <!-- Filter 覆盖线 (虚线框) -->
+        <rect x="375" y="105" width="370" height="555" rx="10" fill="none" stroke="#2563eb" stroke-width="1" stroke-dasharray="4,3" opacity="0.5"/>
+        <text x="380" y="120" font-size="10" fill="#2563eb">Filter 覆盖 (4xx→warn, 5xx→error/fatal)</text>
+      </svg>
+      <p class="legend">
+        <span><span class="swatch" style="background:#e3f2fd;border-color:#1976d2"></span>客户端</span>
+        <span><span class="swatch" style="background:#fff3e0;border-color:#f57c00"></span>Gateway</span>
+        <span><span class="swatch" style="background:#f3e5f5;border-color:#7b1fa2"></span>MCP</span>
+        <span><span class="swatch" style="background:#fafafa;border-color:#6b7280;border-style:dashed"></span>外部</span>
+        <span style="color:#2563eb">— HTTP</span>
+        <span style="color:#16a34a">— HTTPS (LLM)</span>
+        <span style="color:#7c3aed">— stdio JSON-RPC</span>
+      </p>
+    </div>
+
+    <!-- ============ 3. 关键设计 ============ -->
+    <h2 id="keypoints">3. 关键设计要点</h2>
+    <div class="panel">
+      <table style="width:100%;border-collapse:collapse;font-size:14px;">
+        <thead>
+          <tr style="background:#f3f4f6;">
+            <th style="text-align:left;padding:10px 12px;border-bottom:1px solid #e5e7eb;width:160px;">阶段</th>
+            <th style="text-align:left;padding:10px 12px;border-bottom:1px solid #e5e7eb;">关键设计</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">客户端 → Gateway</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;"><code>fetch</code> + <code>ReadableStream</code> 自实现 SSE（Tauri WebView 的 EventSource 不支持 POST）</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">鉴权</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">Tauri 不直连公网，全部走 Gateway 代理；登录拿 upstreamToken 后签本地 JWT</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">Gateway 入口</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;"><code>JwtAuthGuard</code> + <code>ValidationPipe</code> + 异常 filter → <code>ResponseHelper</code> 统一体 <code>{code,data,message,timestamp}</code></td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">LLM 调用</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">当前用非流式 <code>chat.completions.create</code>，前端是"整段出现"而非 token-by-token 打字</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">Function Calling</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">最多 5 轮；工具结果 push 回 messages；<code>splitThinkTags</code> 剥 <code><think></think></code></td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">MCP 通信</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;"><code>StdioClientTransport</code> 起子进程，stdin/stdout 走 JSON-RPC；调试只能 <code>console.error</code> (stderr)</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">工具参数</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;"><code>_user_id</code> / <code>_upstream_token</code> 透传到 args，zod schema 忽略未声明字段</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;font-weight:600;">会话持久化</td>
+            <td style="padding:10px 12px;border-bottom:1px solid #e5e7eb;">完全在客户端 localStorage（Zustand persist），服务端无状态</td>
+          </tr>
+          <tr>
+            <td style="padding:10px 12px;font-weight:600;">错误路径</td>
+            <td style="padding:10px 12px;">throw → filter → 统一体 → axios 401 自动 logout，其他 <code>throw Error(message)</code></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>
