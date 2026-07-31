@@ -1,6 +1,7 @@
 /** 与 NestJS LlmService.StreamEvent 对齐 */
 export type StreamEvent =
   | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
   | { type: 'tool_call'; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; name: string; result: unknown }
   | { type: 'done'; finishReason: string }

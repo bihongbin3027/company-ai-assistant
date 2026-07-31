@@ -7,6 +7,7 @@ import { McpClientService, UserContext } from '../mcp-client/mcp-client.service'
 /** 流式事件类型, SSE 推给前端 */
 export type StreamEvent =
   | { type: 'text'; text: string }
+  | { type: 'thinking'; text: string }
   | { type: 'tool_call'; name: string; args: Record<string, unknown> }
   | { type: 'tool_result'; name: string; result: unknown }
   | { type: 'done'; finishReason: string }
@@ -36,6 +37,8 @@ export class LlmService {
   private readonly model: string;
   /** Function Calling 最大递归层数, 防呆 */
   private readonly maxToolRounds = 5;
+  /** runLoop 与 chatStream 之间的桥: 把 LLM 思考段暂存, 流式时再 emit 出去 */
+  private _lastThinking = '';
 
   constructor(
     private readonly config: ConfigService,
@@ -70,6 +73,10 @@ export class LlmService {
     ctx: UserContext,
   ): AsyncGenerator<StreamEvent> {
     const final = await this.runLoop(this.withSystemPrompt(messages), ctx);
+    if (this._lastThinking) {
+      yield { type: 'thinking', text: this._lastThinking };
+      this._lastThinking = '';
+    }
     if (final.text) {
       yield { type: 'text', text: final.text };
     }
@@ -90,6 +97,23 @@ export class LlmService {
       { role: 'system', content: DEFAULT_SYSTEM_PROMPT },
       ...messages,
     ];
+  }
+
+  /**
+   * 把 <think>...</think> 块从 LLM 输出里剥出来, 拆成 thinking + text 两段。
+   * - 思考类模型 (MiniMax-M3 / o1 / o3 / DeepSeek-R1 等) 默认会把推理过程包在 <think> 里
+   * - 多个 think 块连续出现时按出现顺序累加到 thinking
+   * - 没有 think 块时 thinking 为空, text 等于原 content
+   */
+  private splitThinkTags(content: string): { thinking: string; text: string } {
+    const thinkRe = /<think>([\s\S]*?)<\/think>/g;
+    let thinking = '';
+    let m: RegExpExecArray | null;
+    while ((m = thinkRe.exec(content)) !== null) {
+      thinking += (thinking ? '\n\n' : '') + m[1].trim();
+    }
+    const text = content.replace(thinkRe, '').trim();
+    return { thinking, text };
   }
 
   // ----------------- 内部: Function Calling 循环 -----------------
@@ -129,7 +153,12 @@ export class LlmService {
 
       // 1) 直接出文本 -> 收尾
       if (finishReason === 'stop' || !message.tool_calls?.length) {
-        return { text: message.content ?? '', finishReason: finishReason ?? 'stop' };
+        const raw = message.content ?? '';
+        // 思考类模型 (MiniMax-M3 / o1 / DeepSeek-R1) 会把推理过程放在 <think>...</think> 里
+        // 解析成 thinking + text 两段, 推到前端可分别渲染
+        const { thinking, text } = this.splitThinkTags(raw);
+        if (thinking) this._lastThinking = thinking;
+        return { text, finishReason: finishReason ?? 'stop' };
       }
 
       // 2) LLM 要求调工具 -> 把 assistant message 入栈, 逐个调 MCP
