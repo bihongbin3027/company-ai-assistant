@@ -50,14 +50,9 @@ export function ConfirmDialog({
     : 'btn-brand';
 
   return (
-    <div
-      onClick={onCancel}
-      className="fixed inset-0 z-[100] bg-text-primary/50 backdrop-blur-md flex items-center justify-center animate-fade-in"
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="relative w-[400px] p-6 bg-elevated rounded-2xl shadow-xl animate-fade-in"
-      >
+    <div className="fixed inset-0 z-[100] bg-text-primary/50 backdrop-blur-md flex items-center justify-center animate-fade-in">
+      <div className="relative w-[400px] p-6 bg-elevated rounded-2xl shadow-xl animate-fade-in">
+
         {/* 关闭按钮 - 卡片右上角内侧 */}
         <button
           type="button"

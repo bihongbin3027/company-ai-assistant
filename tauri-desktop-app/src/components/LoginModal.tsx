@@ -63,13 +63,9 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps): JSX.E
   };
 
   return (
-    <div
-      onClick={onClose}
-      className="fixed inset-0 z-[100] bg-text-primary/50 backdrop-blur-md flex items-center justify-center animate-fade-in"
-    >
+    <div className="fixed inset-0 z-[100] bg-text-primary/50 backdrop-blur-md flex items-center justify-center animate-fade-in">
       <form
         onSubmit={onSubmit}
-        onClick={(e) => e.stopPropagation()}
         className="w-[400px] p-8 bg-elevated rounded-2xl shadow-xl relative animate-fade-in"
       >
         {/* 关闭按钮 - 卡片右上角内侧 */}
