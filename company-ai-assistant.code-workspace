@@ -1,0 +1,14 @@
+{
+  "folders": [
+    { "name": "tauri-desktop-app", "path": "./tauri-desktop-app" },
+    { "name": "nestjs-gateway", "path": "./nestjs-gateway" },
+    { "name": "mcp-server", "path": "./mcp-server" }
+  ],
+  "settings": {
+    "files.exclude": {
+      "**/node_modules": true,
+      "**/dist": true,
+      "**/target": true
+    }
+  }
+}

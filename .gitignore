@@ -1,0 +1,12 @@
+# Top-level
+node_modules/
+.DS_Store
+Thumbs.db
+
+# Each subproject has its own .gitignore, but cover common:
+**/dist/
+**/target/
+**/build/
+**/*.log
+**/.env
+**/.env.local

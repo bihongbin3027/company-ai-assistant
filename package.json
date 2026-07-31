@@ -1,0 +1,21 @@
+{
+  "name": "company-ai-assistant",
+  "version": "0.1.0",
+  "private": true,
+  "description": "企业 AI 桌面助手 - 三端联合开发工作区",
+  "scripts": {
+    "install:all": "npm install && npm --prefix mcp-server install && npm --prefix nestjs-gateway install && npm --prefix tauri-desktop-app install",
+    "dev": "concurrently -n mcp,gateway,tauri -c blue,green,magenta \"npm:dev:mcp\" \"npm:dev:gateway\" \"npm:dev:tauri\"",
+    "dev:gateway": "npm --prefix nestjs-gateway run start:dev",
+    "dev:mcp": "npm --prefix mcp-server run dev",
+    "dev:tauri": "npm --prefix tauri-desktop-app run tauri:dev",
+    "build": "npm --prefix mcp-server run build && npm --prefix nestjs-gateway run build && npm --prefix tauri-desktop-app run build",
+    "build:mcp": "npm --prefix mcp-server run build",
+    "build:gateway": "npm --prefix nestjs-gateway run build",
+    "clean": "rimraf \"**/dist\" \"**/node_modules\" \"**/.turbo\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "rimraf": "^6.0.1"
+  }
+}
